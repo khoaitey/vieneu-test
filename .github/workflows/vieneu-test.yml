@@ -3,6 +3,15 @@ name: VieNeu test giong
 # Bấm tay để chạy: tab Actions -> "VieNeu test giong" -> Run workflow
 on:
   workflow_dispatch:
+    inputs:
+      text:
+        description: "Lời thoại cần đọc (dán vào đây)"
+        required: true
+        default: "Có những ngày bạn thấy mình chậm hơn tất cả mọi người. Nhưng hãy nhớ, không ai bắt đầu mà đã giỏi sẵn. Mỗi bước nhỏ hôm nay là một viên gạch cho thành công ngày mai. Đừng chờ đến khi sẵn sàng, hãy bắt đầu ngay bây giờ, vì chính hành động sẽ cho bạn sự tự tin. Bạn mạnh mẽ hơn bạn nghĩ rất nhiều."
+      voices:
+        description: "Giọng cần đọc: gõ all để đọc tất cả 25 giọng, hoặc gõ tên cách nhau dấu phẩy (vd: Hải Đăng, Quang Sơn)"
+        required: true
+        default: "all"
 
 permissions:
   contents: read
@@ -10,7 +19,7 @@ permissions:
 jobs:
   tao-giong:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Cai Python
@@ -29,34 +38,57 @@ jobs:
           pip install vieneu
 
       - name: Tao giong doc
+        env:
+          LOI_THOAI: ${{ inputs.text }}
+          CHON_GIONG: ${{ inputs.voices }}
         run: |
           mkdir -p out
           python - <<'PY'
+          import os, re, unicodedata, traceback
           from vieneu import Vieneu
 
-          DOAN_VAN = (
-              "Chào các bạn, hôm nay mình sẽ chia sẻ ba mẹo nhỏ giúp tiết kiệm thời gian mỗi buổi sáng. "
-              "Thứ nhất, hãy chuẩn bị đồ dùng từ tối hôm trước, mất khoảng mười lăm phút nhưng đỡ cuống cả buổi. "
-              "Thứ hai, đặt báo thức lúc 6 giờ 30 và đừng bấm hoãn. "
-              "Cuối cùng, uống một ly nước ấm trước khi xem điện thoại. "
-              "Nghe thì đơn giản, nhưng sau một tuần, bạn sẽ thấy mỗi ngày của mình nhẹ nhàng hơn rất nhiều. "
-              "[cười] Thử đi rồi quay lại kể mình nghe nhé!"
-          )
+          def slug(s):
+              s = s.replace("đ", "d").replace("Đ", "D")
+              s = unicodedata.normalize("NFKD", s)
+              s = "".join(c for c in s if not unicodedata.combining(c))
+              return re.sub(r"[^A-Za-z0-9]+", "-", s).strip("-").lower()
+
+          text = os.environ["LOI_THOAI"].strip()
+          chon = os.environ["CHON_GIONG"].strip()
 
           tts = Vieneu()  # mặc định: v3 Turbo chạy bằng CPU
-
           voices = tts.list_preset_voices()  # danh sách (mô tả, tên giọng)
+
           print("Các giọng có sẵn:")
           for desc, name in voices:
               print(f"  - {name}: {desc}")
 
-          # Đọc thử 5 giọng đầu tiên (đổi số 5 nếu muốn nhiều hơn)
-          for i, (desc, name) in enumerate(voices[:5], start=1):
-              print(f"[{i}] Đang đọc bằng giọng: {name}", flush=True)
-              audio = tts.infer(DOAN_VAN, voice=name)
-              tts.save(audio, f"out/giong_{i}.wav")
-              with open(f"out/giong_{i}_ten.txt", "w", encoding="utf-8") as f:
-                  f.write(f"{name} - {desc}\n")
+          if chon.lower() == "all":
+              duoc_chon = voices
+          else:
+              want = {slug(x) for x in chon.split(",") if x.strip()}
+              duoc_chon = [(d, n) for d, n in voices if slug(n) in want]
+              khong_thay = want - {slug(n) for _, n in voices}
+              if khong_thay:
+                  print("Không tìm thấy giọng:", ", ".join(sorted(khong_thay)))
+
+          if not duoc_chon:
+              raise SystemExit("Không có giọng nào được chọn. Kiểm tra lại tên giọng.")
+
+          danh_sach = []
+          for i, (desc, name) in enumerate(duoc_chon, start=1):
+              print(f"[{i}/{len(duoc_chon)}] Đang đọc bằng giọng: {name}", flush=True)
+              try:
+                  audio = tts.infer(text, voice=name)
+                  tep = f"{i:02d}_{slug(name)}"
+                  tts.save(audio, f"out/{tep}.wav")
+                  danh_sach.append(f"{tep}.mp3  <-  {desc}")
+              except Exception:
+                  print(f"  Lỗi với giọng {name}, bỏ qua.")
+                  traceback.print_exc()
+
+          with open("out/danh_sach_giong.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(danh_sach) + "\n")
 
           tts.close()
           print("Xong phần tạo giọng.")
@@ -65,7 +97,7 @@ jobs:
       - name: Doi sang mp3
         run: |
           cd out
-          for f in giong_*.wav; do
+          for f in *.wav; do
             ffmpeg -y -loglevel error -i "$f" -codec:a libmp3lame -qscale:a 2 "${f%.wav}.mp3"
           done
           rm -f *.wav
