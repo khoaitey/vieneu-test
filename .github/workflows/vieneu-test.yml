@@ -1,0 +1,79 @@
+name: VieNeu test giong
+
+# Bấm tay để chạy: tab Actions -> "VieNeu test giong" -> Run workflow
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tao-giong:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Cai Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cai cong cu he thong (espeak-ng, ffmpeg)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y espeak-ng ffmpeg
+
+      - name: Cai VieNeu-TTS
+        run: |
+          python -m pip install --upgrade pip
+          pip install vieneu
+
+      - name: Tao giong doc
+        run: |
+          mkdir -p out
+          python - <<'PY'
+          from vieneu import Vieneu
+
+          DOAN_VAN = (
+              "Chào các bạn, hôm nay mình sẽ chia sẻ ba mẹo nhỏ giúp tiết kiệm thời gian mỗi buổi sáng. "
+              "Thứ nhất, hãy chuẩn bị đồ dùng từ tối hôm trước, mất khoảng mười lăm phút nhưng đỡ cuống cả buổi. "
+              "Thứ hai, đặt báo thức lúc 6 giờ 30 và đừng bấm hoãn. "
+              "Cuối cùng, uống một ly nước ấm trước khi xem điện thoại. "
+              "Nghe thì đơn giản, nhưng sau một tuần, bạn sẽ thấy mỗi ngày của mình nhẹ nhàng hơn rất nhiều. "
+              "[cười] Thử đi rồi quay lại kể mình nghe nhé!"
+          )
+
+          tts = Vieneu()  # mặc định: v3 Turbo chạy bằng CPU
+
+          voices = tts.list_preset_voices()  # danh sách (mô tả, tên giọng)
+          print("Các giọng có sẵn:")
+          for desc, name in voices:
+              print(f"  - {name}: {desc}")
+
+          # Đọc thử 5 giọng đầu tiên (đổi số 5 nếu muốn nhiều hơn)
+          for i, (desc, name) in enumerate(voices[:5], start=1):
+              print(f"[{i}] Đang đọc bằng giọng: {name}", flush=True)
+              audio = tts.infer(DOAN_VAN, voice=name)
+              tts.save(audio, f"out/giong_{i}.wav")
+              with open(f"out/giong_{i}_ten.txt", "w", encoding="utf-8") as f:
+                  f.write(f"{name} - {desc}\n")
+
+          tts.close()
+          print("Xong phần tạo giọng.")
+          PY
+
+      - name: Doi sang mp3
+        run: |
+          cd out
+          for f in giong_*.wav; do
+            ffmpeg -y -loglevel error -i "$f" -codec:a libmp3lame -qscale:a 2 "${f%.wav}.mp3"
+          done
+          rm -f *.wav
+          ls -la
+
+      - name: Luu ket qua de tai ve
+        uses: actions/upload-artifact@v4
+        with:
+          name: giong-doc-vieneu
+          path: out/
+          if-no-files-found: error
